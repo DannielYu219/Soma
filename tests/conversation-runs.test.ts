@@ -98,6 +98,23 @@ test('concurrent initial POSTs execute upstream once and DELETE really aborts it
   } finally { await h.cleanup() }
 })
 
+test('completed Responses answer is not turned into a failed run by a trailing gateway error frame', async () => {
+  const complete = (event: string, data: Record<string, unknown>) => `event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`
+  const h = await rig((_body, res) => res.end(
+    complete('response.output_text.delta', { delta: '已完成的正文' })
+    + complete('response.completed', { response: { status: 'completed', output: [] } })
+    + complete('error', { message: 'post-completion protocol warning' }),
+  ))
+  try {
+    await post(h.api, payload({ service: { ...payload().service, provider: 'responses' } }))
+    await until(async () => (await get(h.api)).state === 'completed')
+    const run = await get(h.api)
+    assert.equal(run.text, '已完成的正文')
+    assert.equal(run.error, undefined)
+    assert.equal(h.calls(), 1)
+  } finally { await h.cleanup() }
+})
+
 test('invalid input is rejected before upstream and upstream errors become failed snapshots', async () => {
   const h = await rig((_body, res) => { res.writeHead(401); res.end(JSON.stringify({ error: { message: 'bad key private-key' } })) })
   try {

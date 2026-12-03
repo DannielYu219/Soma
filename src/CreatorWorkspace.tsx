@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, CSSProperties } from 'react'
 import { ArrowLeft, ClockCounterClockwise, DownloadSimple, Plus, Trash, SidebarSimple, UploadSimple } from '@phosphor-icons/react'
 import { Popover } from '@base-ui/react/popover'
+import { Surface } from './Surface'
 import { motion } from 'motion/react'
 import { addChapter, commitCreator, creatorChangePatch, creatorMarkdown, editChapter, editCreatorTitle, editWritingMode, editLineTarget, removeChapter } from './lib/creator'
 import { creatorDocx, creatorExportFilename } from './lib/creatorExport'
@@ -181,15 +182,15 @@ export function CreatorWorkspace({ document, onChange, onBack, onAttachSelection
         <input ref={importInput} className="sr-only" type="file" accept=".txt,.md,.markdown,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-label="选择要导入的 TXT、Markdown 或 DOCX 文件" onChange={event => { void importFile(event.currentTarget.files?.[0]) }} />
         <button className="icon-button" aria-label="导入作品" title="导入 TXT、Markdown 或 Word 文档" onClick={() => importInput.current?.click()}><UploadSimple size={18} /></button>
         <Popover.Root><Popover.Trigger className="icon-button" aria-label="修改日志" title="修改日志"><ClockCounterClockwise size={18} /></Popover.Trigger>
-          <Popover.Portal><Popover.Positioner sideOffset={8} align="end" className="creator-popover-positioner"><Popover.Popup className="creator-journal">
+          <Popover.Portal><Popover.Positioner sideOffset={8} align="end" className="creator-popover-positioner"><Popover.Popup className="creator-journal"><Surface className="creator-journal-surface"><div className="creator-journal-content">
             <div className="creator-journal-heading"><strong>修改日志</strong><span>r{document.revision}</span></div>
             <p className="creator-journal-note">下一次发送消息时，AI 会先看到最新差异与完整文稿。保留近期记录。</p>
             {!(document.changes?.length) && <p className="creator-journal-note">还没有修改记录。从这里开始写。</p>}
             {document.changes?.slice().reverse().map(change => <details key={change.id} className="creator-change"><summary><span>r{change.revision} · {change.source === 'user' ? '你' : 'AI'} · {change.label || '未命名章节'}</span><small><span className="diff-added">+{change.added.length}</span> <span className="diff-removed">−{change.removed.length}</span></small></summary><time dateTime={new Date(change.timestamp).toISOString()}>{new Date(change.timestamp).toLocaleString()}</time><pre>{creatorChangePatch(change).split('\n').map((line, index) => <span key={index} className={line.startsWith('+') ? 'diff-added' : line.startsWith('-') ? 'diff-removed' : undefined}>{line}{'\n'}</span>)}</pre></details>)}
-          </Popover.Popup></Popover.Positioner></Popover.Portal>
+          </div></Surface></Popover.Popup></Popover.Positioner></Popover.Portal>
         </Popover.Root>
         <Popover.Root><Popover.Trigger className="icon-button" aria-label="导出作品" title="导出作品"><DownloadSimple size={18} /></Popover.Trigger>
-          <Popover.Portal><Popover.Positioner sideOffset={8} align="end" className="creator-popover-positioner"><Popover.Popup className="creator-export-menu"><Popover.Close className="creator-export-option" onClick={() => download('docx')}>Word 文档 (.docx)</Popover.Close><Popover.Close className="creator-export-option" onClick={() => download('md')}>Markdown (.md)</Popover.Close></Popover.Popup></Popover.Positioner></Popover.Portal>
+          <Popover.Portal><Popover.Positioner sideOffset={8} align="end" className="creator-popover-positioner"><Popover.Popup className="creator-export-menu"><Surface className="creator-export-surface"><Popover.Close className="creator-export-option" onClick={() => download('docx')}>Word 文档 (.docx)</Popover.Close><Popover.Close className="creator-export-option" onClick={() => download('md')}>Markdown (.md)</Popover.Close></Surface></Popover.Popup></Popover.Positioner></Popover.Portal>
         </Popover.Root>
       </div>
     </header>

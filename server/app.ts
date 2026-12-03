@@ -12,6 +12,7 @@ import { ConversationRunStore, handleConversationRuns } from './conversationRuns
 import { enumerateModels, readModelsBody } from './models.ts'
 import { serveUi } from './static.ts'
 import { handleState, StateStore } from './state.ts'
+import { syncRoutes } from './syncRoutes.ts'
 import { HttpError, UpstreamError, toApiError } from './types.ts'
 import type { Adapter } from './types.ts'
 
@@ -46,6 +47,7 @@ export function createApp(cfg: Config, stateDirectory?: string): http.Server {
   let probe = { at: 0, ok: false }
   const stateStore = new StateStore(stateDirectory)
   const runStore = new ConversationRunStore(stateDirectory)
+  const handleSync = syncRoutes(stateStore, readJson)
   async function searchAvailable(): Promise<boolean> {
     if (Date.now() - probe.at < PROBE_TTL_MS) return probe.ok
     try {
@@ -99,6 +101,10 @@ export function createApp(cfg: Config, stateDirectory?: string): http.Server {
     }
     if (url.pathname === '/api/state') {
       await handleState(req, res, stateStore)
+      return
+    }
+    if (url.pathname === '/api/sync' || url.pathname === '/api/sync/run') {
+      await handleSync(req, res, url.pathname)
       return
     }
 

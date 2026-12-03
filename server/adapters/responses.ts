@@ -128,11 +128,15 @@ export const responsesAdapter: Adapter = {
     let text = ''
     const streamed: unknown[] = []
     let completedOutput: unknown[] | null = null
+    let terminal = false
+    let terminalError: string | undefined
     for await (const block of readSse(response)) {
       const payload = parseJson(block.data)
       if (!payload) continue
       const type = payload.type ?? block.event
+      if (terminal) continue
       switch (type) {
+
         case 'response.reasoning_summary_text.delta':
         case 'response.reasoning_text.delta':
           if (typeof payload.delta === 'string' && payload.delta) handlers.thinking(payload.delta)
@@ -147,14 +151,22 @@ export const responsesAdapter: Adapter = {
           if (payload.item) streamed.push(payload.item)
           break
         case 'response.completed':
+          completedOutput = payload.response?.output ?? null
+          terminal = true
+          break
         case 'response.incomplete':
           completedOutput = payload.response?.output ?? null
+          terminal = true
+          terminalError = String(payload.response?.incomplete_details?.reason ?? '模型响应未能完整完成。')
           break
         case 'response.failed':
         case 'error':
-          throw new UpstreamError(502, String(payload.response?.error?.message ?? payload.message ?? '上游返回错误'))
+          terminal = true
+          terminalError = String(payload.response?.error?.message ?? payload.message ?? '上游返回错误')
+          break
       }
     }
+    if (terminalError) throw new UpstreamError(502, terminalError)
     // Some compatible services only send the full output on completion. Prefer the stream when it has items.
     const output = streamed.length ? streamed : completedOutput ?? []
     const calls: ToolCall[] = (output as any[])

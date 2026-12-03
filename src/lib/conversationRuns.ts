@@ -2,7 +2,7 @@ import type { CreatorDocument } from './creator'
 import type { ConversationMessage, ServiceSettings } from './conversation'
 import { creatorChangesContext, creatorSnapshot } from './creator.ts'
 
-export interface PendingRun { id: string; assistantId: string; baseRevision?: number; appliedSequence: number }
+export interface PendingRun { id: string; assistantId: string; baseRevision?: number; appliedSequence: number; expectedRevision?: number; creatorConflict?: boolean }
 export interface RunSnapshot {
   id: string; conversationId: string; assistantId: string
   state: 'running' | 'completed' | 'failed' | 'cancelled'
@@ -25,7 +25,7 @@ function nextPoll(signal: AbortSignal): Promise<void> {
   })
 }
 
-async function runFetch(url: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
+async function runFetch<T>(url: string, init: RequestInit, signal: AbortSignal, read: (response: Response) => Promise<T>): Promise<T> {
   const controller = new AbortController()
   const abort = () => controller.abort()
   const timeout = setTimeout(abort, 12_000)
@@ -38,7 +38,7 @@ async function runFetch(url: string, init: RequestInit, signal: AbortSignal): Pr
   document.addEventListener('visibilitychange', visibility)
   window.addEventListener('pageshow', abort)
   if (signal.aborted) abort()
-  try { return await fetch(url, { ...init, signal: controller.signal }) }
+  try { return await read(await fetch(url, { ...init, signal: controller.signal })) }
   finally {
     clearTimeout(timeout)
     signal.removeEventListener('abort', abort)
@@ -48,10 +48,11 @@ async function runFetch(url: string, init: RequestInit, signal: AbortSignal): Pr
 }
 
 async function getSnapshot(id: string, signal: AbortSignal): Promise<RunSnapshot | null> {
-  const response = await runFetch(`/api/conversation-runs/${encodeURIComponent(id)}`, { cache: 'no-store' }, signal)
-  if (response.status === 404) return null
-  if (!response.ok) throw new Error('暂时无法同步回应')
-  return response.json()
+  return runFetch(`/api/conversation-runs/${encodeURIComponent(id)}`, { cache: 'no-store' }, signal, async response => {
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error('暂时无法同步回应')
+    return response.json() as Promise<RunSnapshot>
+  })
 }
 
 export async function cancelConversationRun(id: string): Promise<void> {
@@ -60,25 +61,26 @@ export async function cancelConversationRun(id: string): Promise<void> {
 }
 
 /** The browser observes a server-owned task. Retrying creation is safe because its ID is stable. */
-export async function observeConversationRun(run: PendingRun, signal: AbortSignal, update: (snapshot: RunSnapshot) => void, reconnecting: () => void, start?: { conversationId: string; service: ServiceSettings; messages: ConversationMessage[]; creator: CreatorDocument | null }): Promise<void> {
+export async function observeConversationRun(run: PendingRun, signal: AbortSignal, update: (snapshot: RunSnapshot) => void, reconnecting: () => void, start?: { conversationId: string; service: ServiceSettings; messages: ConversationMessage[]; creator: CreatorDocument | null; preparedContext?: boolean }): Promise<void> {
   let created = !start
   while (!signal.aborted) {
     try {
       let snapshot: RunSnapshot | null
       if (!created && start) {
-        const { service, messages, creator, conversationId } = start
-        const response = await runFetch('/api/conversation-runs', {
+        const { service, messages, creator, conversationId, preparedContext } = start
+        snapshot = await runFetch<RunSnapshot>('/api/conversation-runs', {
           method: 'POST', headers: { 'content-type': 'application/json' }, signal,
-          body: JSON.stringify({ runId: run.id, conversationId, assistantId: run.assistantId,
+          body: JSON.stringify({ runId: run.id, conversationId, assistantId: run.assistantId, ...(preparedContext ? { preparedContext: true } : {}),
             service: { provider: service.provider, baseUrl: service.baseUrl, model: service.model, apiKey: service.apiKey, search: service.search, reasoningEffort: service.reasoningEffort }, messages,
             ...(creator ? { creator: creatorSnapshot(creator), creatorChanges: creatorChangesContext(creator) } : {}) }),
-        }, signal)
-        if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-          const data = await response.json().catch(() => null)
-          throw new RunError(data?.error?.message || '请求未能开始，请重试。')
-        }
-        if (!response.ok) throw new Error('暂时无法同步回应')
-        snapshot = await response.json()
+        }, signal, async response => {
+          if (response.status >= 400 && response.status < 500 && response.status !== 429) {
+            const data = await response.json().catch(() => null)
+            throw new RunError(data?.error?.message || '请求未能开始，请重试。')
+          }
+          if (!response.ok) throw new Error('暂时无法同步回应')
+          return response.json()
+        })
         created = true
       } else snapshot = await getSnapshot(run.id, signal)
       if (!snapshot) throw new RunError('这次回应的后台记录不存在，请重新发送。')

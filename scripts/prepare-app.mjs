@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const resources = join(root, 'build-resources')
+const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 await mkdir(resources, { recursive: true })
 for (const relative of ['backend/node', 'backend/server.mjs', 'search/soma-search/soma-search']) {
   if (!(await stat(join(resources, relative))).isFile()) throw new Error(`Missing runtime: ${relative}. Run npm run package:backend and npm run package:search first.`)
@@ -20,7 +21,7 @@ await cp(join(root, '.searxng/src/LICENSE'), join(licenses, 'SearXNG-AGPL-3.0.tx
 await cp(join(root, 'build-resources/backend/LICENSE'), join(licenses, 'Node-LICENSE.txt'))
 // Ship the actual upstream source and our launcher so the search component remains inspectable.
 execFileSync('/usr/bin/tar', ['-czf', join(licenses, 'SearXNG-source.tar.gz'), '--exclude=__pycache__', '--exclude=*.pyc', '-C', join(root, '.searxng'), 'src', '-C', root, 'server/searxng', 'scripts/package-search.py'])
-await writeFile(join(licenses, 'NOTICE.txt'), `Soma desktop 0.1.0
+await writeFile(join(licenses, 'NOTICE.txt'), `Soma desktop ${manifest.version}
 
 SearXNG: official upstream source commit cccbc9e158b0ac3bb2158e9841a647a5bec57b57, AGPL-3.0.
 Full bundled upstream search source and Soma's search launcher are in SearXNG-source.tar.gz.
@@ -30,7 +31,7 @@ React, Motion, Base UI, Phosphor: frontend dependency metadata in frontend-notic
 
 This local development distribution is ad-hoc signed, not Apple Developer ID notarized.
 ` )
-const packages = ['react', 'react-dom', 'motion', '@base-ui/react', '@phosphor-icons/react', 'react-markdown', 'remark-gfm']
+const packages = Object.keys(manifest.dependencies)
 const notices = []
 for (const name of packages) {
   const path = join(root, 'node_modules', name)

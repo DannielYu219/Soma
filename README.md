@@ -2,11 +2,15 @@
 
 Soma 是一款 macOS 桌面 AI 对话与创作工具。对话界面保持安静，模型调用和搜索过程放在界面之下。Creator Mode 用于写作，支持文本 / 歌词模式、逐行字数 / 音节目标、TXT / Markdown / DOCX 导入、选区引用、修改日志和 Word / Markdown 导出。
 
-当前版本：0.1.3。仅支持 macOS（Apple Silicon，要求 macOS 13.5 及以上）。
+当前版本：0.1.6。仅支持 macOS（Apple Silicon，要求 macOS 13.5 及以上）。本轮胶囊、菜单和多行框的同源同 R 修正见 [0.1.6 验收记录](docs/radius-0.1.6.md)；此前功能恢复见 [0.1.5 历史记录](docs/recovery-0.1.5.md)。
 
 ## 功能
 
 - **对话**：支持 OpenAI 兼容与 Anthropic 两类模型服务。可以添加、命名、切换多个服务配置，并为每个配置设置主模型和可选的检索模型。
+- **模型控制**：输入框右侧可切换已获取的模型，思考等级使用离散滑块；服务商、模型列表及设置持久化。
+- **项目**：创建、命名和分组对话，管理项目共享信息；共享信息随项目内的下一条消息提供给模型。
+- **撤回**：撤回最近一轮消息并恢复输入和引用，同时清理该轮暂存建议。
+- **同步**：配对、手动 / 自动同步、冲突副本和持久化删除；服务配置中的 API 密钥与模型缓存留在各自设备。部署与配对脚本为 `scripts/deploy-sync.sh`。
 - **搜索**：模型需要时调用自托管的 SearXNG 搜索，结果以折叠的来源列表显示在回复下方。搜索词会发送给搜索服务。
 - **Creator Mode**：
   - 选中章节正文后可把原文作为带章节和位置的引用加入对话。
@@ -15,14 +19,16 @@ Soma 是一款 macOS 桌面 AI 对话与创作工具。对话界面保持安静�
   - 导入 TXT、Markdown 与 DOCX；导出全部章节为 `.docx` 或 `.md`。文件只在本机解析，DOCX 在本地生成。
   - 文本 / 歌词写作切换；歌词模式支持按行指定字数或音节数，Agent 可读取并遵循。
 - **持久化**：配置、对话和文稿保存在 macOS Application Support 目录。更新应用不会删除数据。
-- **后台续跑**：对话任务在网页端切到后台或 Safari 断开后，不会因此重跑。
+- **后台续跑**：对话任务由本机后端持有，界面切换或暂时断开后可继续观察已有任务，避免重复发送。
 
 ## 安装
+
+`0.1.6` 安装包与 SHA-256 校验文件通过 GitHub Releases 分发；本地构建产物位于 `releases/`。
 
 在 [Releases](https://github.com/DannielYu219/Soma/releases) 下载对应版本的 `Soma_<版本>_aarch64.dmg`，并用同名的 `.sha256` 文件核对校验值：
 
 ```bash
-shasum -a 256 -c Soma_0.1.3_aarch64.dmg.sha256
+shasum -a 256 -c Soma_0.1.6_aarch64.dmg.sha256
 ```
 
 ## 从源码开发
@@ -69,7 +75,7 @@ npm run app:build     # 生成 .app，并通过 scripts/package-dmg.mjs 生成 D
 - 后端绑定 `127.0.0.1`。桌面应用启动时生成随机本机令牌，API 只接受带令牌的本机请求。
 - 状态文件目录权限为 `0700`，文件权限为 `0600`，使用原子写入。
 - **当前服务商密钥以明文保存在本机状态文件中，尚未迁移到 macOS Keychain，也不是加密存储。** 调试报告中不要附带该文件。
-- 后端不保存客户端密钥。
+- 同步服务不接收服务配置中的 API 密钥；各设备需在本地填写密钥。
 
 ## 文档
 
@@ -79,6 +85,8 @@ npm run app:build     # 生成 .app，并通过 scripts/package-dmg.mjs 生成 D
 - [打包的搜索运行时](docs/packaging-search.md)
 - [SearXNG 代理发现](docs/proxy.md)
 - [搜索能力调研](docs/search-research.md)
+- [胶囊、R 角圆心与动画几何约束](src/shapes.md)
+- [0.1.5 恢复与验收记录](docs/recovery-0.1.5.md)
 
 ## 许可
 

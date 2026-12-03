@@ -64,7 +64,8 @@
 
 .markdown :not(pre) > code {
   padding: .12em .35em;
-  border-radius: 4px;
+  border-radius: 999px;
+  corner-shape: round;
   background: var(--hover);
   overflow-wrap: anywhere;
   white-space: break-spaces;
@@ -75,7 +76,8 @@
   margin: 0 0 1em;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--surface-radius-rect);
+  corner-shape: round;
   background: var(--hover);
   line-height: 1.65;
   overflow: auto;

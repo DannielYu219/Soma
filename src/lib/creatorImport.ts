@@ -36,7 +36,7 @@ function sectionsFromHeadings(title: string, lines: string[], headingLevel: numb
   }
   if (!hasHeading) return { title, chapters: [{ title: '第一章', text: lines.join('\n').trim() }] }
   flush()
-  return { title, chapters: chapters.filter((chapter, index) => chapter.text || index === 0) }
+  return { title, chapters }
 }
 
 function findMarkdownHeading(lines: string[], level: number): number {
@@ -72,13 +72,13 @@ export function parseCreatorText(filename: string, text: string): ImportedManusc
       else content.push(line)
     }
     flush()
-    return { title, chapters: chapters.filter((chapter, index) => chapter.text || index === 0) }
+    return { title, chapters }
   }
   return { title, chapters: [{ title: '第一章', text: normalized.trim() }] }
 }
 
 type XmlNode = Record<string, unknown>
-const xmlParser = new XMLParser({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text', parseTagValue: false })
+const xmlParser = new XMLParser({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text', parseTagValue: false, trimValues: false })
 
 function children(node: unknown, name: string): unknown[] {
   if (!node || typeof node !== 'object' || Array.isArray(node)) return []
@@ -101,6 +101,11 @@ function descendants(node: unknown, name: string): XmlNode[] {
   for (const item of node) {
     if (!item || typeof item !== 'object') continue
     const key = elementName(item)
+    if (key === 'w:del' || key === 'w:moveFrom') continue
+    if (key === 'w:tr') {
+      const properties = children(item, key).find(node => elementName(node) === 'w:trPr')
+      if (children(properties, 'w:trPr').some(node => elementName(node) === 'w:del')) continue
+    }
     if (key === name) result.push(item as XmlNode)
     result.push(...descendants((item as XmlNode)[key], name))
   }
@@ -113,7 +118,8 @@ function paragraphText(node: unknown): string {
   for (const item of node) {
     if (!item || typeof item !== 'object') continue
     const key = elementName(item)
-    if (key === 'w:t' || key === 'w:delText') {
+    if (key === 'w:del' || key === 'w:moveFrom' || key === 'w:delText') continue
+    if (key === 'w:t') {
       for (const text of children(item, key)) {
         if (text && typeof text === 'object' && typeof (text as XmlNode)['#text'] === 'string') value += (text as XmlNode)['#text']
       }
@@ -125,8 +131,9 @@ function paragraphText(node: unknown): string {
 }
 
 function styleOf(paragraph: XmlNode): string {
-  const properties = children(paragraph, 'w:p')[0]
-  return attribute(children(properties, 'w:pPr')[0], 'w:val').toLowerCase().replace(/[\s_-]/g, '')
+  const properties = children(paragraph, 'w:p').find(node => elementName(node) === 'w:pPr')
+  const style = children(properties, 'w:pPr').find(node => elementName(node) === 'w:pStyle')
+  return attribute(style, 'w:val').toLowerCase().replace(/[\s_-]/g, '')
 }
 
 export function parseCreatorDocx(filename: string, bytes: Uint8Array): ImportedManuscript {
@@ -152,19 +159,23 @@ export function parseCreatorDocx(filename: string, bytes: Uint8Array): ImportedM
   let title = fallbackTitle(filename)
   const chapters: ImportedChapter[] = []
   let current: ImportedChapter = { title: '第一章', text: '' }
+  let lines: string[] = []
   let hasChapterHeadings = false
-  const append = (text: string) => { current.text += `${current.text ? '\n' : ''}${text}` }
-  const flush = () => { if (current.text || (!hasChapterHeadings && chapters.length === 0)) chapters.push(current) }
+  const flush = () => {
+    current.text = lines.join('\n')
+    if (hasChapterHeadings || current.text.trim()) chapters.push(current)
+  }
   for (const paragraph of paragraphs) {
     if (paragraph.style === 'title' && paragraph.text.trim()) { title = paragraph.text.trim(); continue }
     if (paragraph.style === 'heading1') {
-      hasChapterHeadings = true
       flush()
+      hasChapterHeadings = true
       current = { title: paragraph.text.trim() || `第 ${chapters.length + 1} 章`, text: '' }
-    } else append(paragraph.text)
+      lines = []
+    } else lines.push(paragraph.text)
   }
   flush()
-  return { title, chapters: hasChapterHeadings ? chapters : [{ title: '第一章', text: paragraphs.filter(paragraph => paragraph.style !== 'title').map(paragraph => paragraph.text).join('\n').trim() }] }
+  return { title, chapters: chapters.length ? chapters : [{ title: '第一章', text: '' }] }
 }
 
 export async function importCreatorFile(file: Pick<File, 'name' | 'size' | 'arrayBuffer'>): Promise<ImportedManuscript> {

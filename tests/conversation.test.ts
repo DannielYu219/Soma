@@ -6,6 +6,7 @@ import { createApp } from '../server/app.ts'
 import { loadConfig } from '../server/config.ts'
 import { editChapter, editWritingMode, editLineTarget, newCreatorDocument } from '../src/lib/creator.ts'
 import { streamConversation } from '../src/lib/conversation.ts'
+import { prepareRequestContent } from '../src/lib/requestContext.ts'
 
 function listen(server: http.Server): Promise<void> { return new Promise(resolve => server.listen(0, '127.0.0.1', resolve)) }
 function close(server: http.Server): Promise<void> { return new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()) }) }
@@ -114,6 +115,69 @@ test('anthropic provider uses messages protocol and emits creator updates from t
   } finally { await close(h.app); await close(h.upstream) }
 })
 
+test('Chat Completions finish marker wins over trailing error frames', async () => {
+  const h = await rig((_request, res) => res.end(
+    'data: ' + JSON.stringify({ choices: [{ delta: { content: '完整答案' }, finish_reason: null }] }) + '\n\n'
+    + 'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n'
+    + 'data: ' + JSON.stringify({ error: { message: 'late compatibility warning' } }) + '\n\n'
+    + 'data: [DONE]\n\n',
+  ))
+  try {
+    const received = events(await (await send(h.api, 'openai-compatible')).text())
+    assert.ok(received.some(item => item.event === 'text' && item.data.delta === '完整答案'))
+    assert.ok(received.some(item => item.event === 'done'))
+    assert.equal(received.some(item => item.event === 'error'), false)
+  } finally { await close(h.app); await close(h.upstream) }
+})
+
+test('Anthropic message_stop wins over trailing error frames', async () => {
+  const h = await rig((_request, res) => res.end(
+    evt('content_block_start', { index: 0, content_block: { type: 'text', text: '完整答案' } })
+    + evt('message_stop', {})
+    + evt('error', { error: { message: 'late compatibility warning' } }),
+  ))
+  try {
+    const received = events(await (await send(h.api, 'anthropic')).text())
+    assert.ok(received.some(item => item.event === 'text' && item.data.delta === '完整答案'))
+    assert.ok(received.some(item => item.event === 'done'))
+    assert.equal(received.some(item => item.event === 'error'), false)
+  } finally { await close(h.app); await close(h.upstream) }
+})
+
+test('Responses completed answer ignores trailing compatibility error frames', async () => {
+  const h = await rig((_request, res) => res.end(
+    evt('response.output_text.delta', { delta: '完整回答已经送达。' })
+    + evt('response.completed', { response: { output: [], status: 'completed' } })
+    + evt('error', { message: 'late compatibility warning' })
+    + evt('response.failed', { response: { error: { message: 'late policy warning' } } }),
+  ))
+  try {
+    const response = await send(h.api, 'responses')
+    const received = events(await response.text())
+    assert.ok(received.some(item => item.event === 'text' && item.data.delta === '完整回答已经送达。'))
+    assert.ok(received.some(item => item.event === 'done'))
+    assert.equal(received.some(item => item.event === 'error'), false)
+    assert.equal(h.captured.length, 1)
+  } finally { await close(h.app); await close(h.upstream) }
+})
+
+test('Responses incomplete and failed terminal events remain explicit errors', async () => {
+  for (const terminal of ['response.incomplete', 'response.failed']) {
+    const h = await rig((_request, res) => res.end(
+      evt('response.output_text.delta', { delta: '部分回答' })
+      + evt(terminal, { response: { status: terminal === 'response.failed' ? 'failed' : 'incomplete', error: { message: `${terminal} reason` }, output: [] } }),
+    ))
+    try {
+      const received = events(await (await send(h.api, 'responses')).text())
+      assert.ok(received.some(item => item.event === 'text' && item.data.delta === '部分回答'))
+      const error = received.find(item => item.event === 'error')
+      assert.ok(error, `expected an error for ${terminal}; received ${JSON.stringify(received)}`)
+      assert.equal(error.data.message, terminal === 'response.incomplete' ? '模型响应未能完整完成。' : 'response.failed reason')
+      assert.equal(received.some(item => item.event === 'done'), false)
+    } finally { await close(h.app); await close(h.upstream) }
+  }
+})
+
 test('conversation rejects invalid URLs and malformed documents before upstream access', async () => {
   const h = await rig((_request, res) => res.end('data: [DONE]\n\n'))
   try {
@@ -201,6 +265,28 @@ test('search child-agent uses a separate configurable model and returns summariz
   } finally { await close(app); await close(upstream) }
 })
 
+test('successive prepared turns retain the entire previous user prefix across protocols', async () => {
+  const h = await rig((_request, res) => res.end('data: [DONE]\n\n'))
+  try {
+    for (const provider of ['openai-compatible', 'responses', 'anthropic']) {
+      const doc = newCreatorDocument({ title: '小说', text: '初稿'.repeat(2000) })
+      const first = { role: 'user', content: prepareRequestContent('讨论', doc, new Date('2026-11-10T12:00:00Z')) }
+      const changed = editChapter(doc, doc.activeChapterId, { text: '修改后的稿子' })
+      const history = [first, { role: 'assistant', content: '答复' }, { role: 'user', content: prepareRequestContent('继续', changed, new Date('2026-11-11T12:00:00Z')) }]
+      for (const [messages, creator] of [[[first], doc], [history, changed]] as const) {
+        await (await fetch(`${h.api}/api/conversation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: service(provider), messages, creator, preparedContext: true }) })).text()
+      }
+      const [left, right] = h.captured.slice(-2).map(item => item.body)
+      const key = provider === 'responses' ? 'input' : 'messages'
+      const text = (item: any) => typeof item.content === 'string' ? item.content : item.content.map((block: any) => block.text ?? '').join('')
+      assert.deepEqual(left.tools, right.tools)
+      assert.deepEqual(left.system, right.system)
+      assert.deepEqual(left[key].map((item: any) => ({ role: item.role, content: text(item) })), right[key].slice(0, left[key].length).map((item: any) => ({ role: item.role, content: text(item) })))
+      assert.equal(text(right[key].at(-1)), history.at(-1)!.content)
+    }
+  } finally { await close(h.app); await close(h.upstream) }
+})
+
 test('Creator edits preserve the stable system, tools and historical prefix', async () => {
   const h = await rig((_request, res) => res.end('data: {"choices":[{"delta":{"content":"收到"}}]}\n\ndata: [DONE]\n\n'))
   const first = { title: '作品', chapters: [{ id: 'one', title: '第一章', text: '原稿' }], activeChapterId: 'one', revision: 1 }
@@ -220,7 +306,7 @@ test('Creator edits preserve the stable system, tools and historical prefix', as
 
 test('creatorChanges reaches only the dynamic current user tail for all providers', async () => {
   const h = await rig((_request, res) => res.end('data: [DONE]\n\n'))
-  const doc = { title: '作品', writingMode: 'lyrics', chapters: [{ id: 'one', title: '第一章', text: '原稿', lineTargets: [{ count: 8, unit: 'characters' }] }], activeChapterId: 'one', revision: 7 }
+  const doc = { title: '上下文隔离测试作品', writingMode: 'lyrics', chapters: [{ id: 'one', title: '第一章', text: '原稿', lineTargets: [{ count: 8, unit: 'characters' }] }], activeChapterId: 'one', revision: 7 }
   const history = [{ role: 'user', content: '之前的问题' }, { role: 'assistant', content: '之前的回答' }, { role: 'user', content: '继续' }]
   try {
     for (const provider of ['openai-compatible', 'responses', 'anthropic']) {
@@ -241,10 +327,10 @@ test('creatorChanges reaches only the dynamic current user tail for all provider
         assert.doesNotMatch(JSON.stringify(body.system), /修改第一章|原稿|revision/)
       } else if (provider === 'responses') {
         assert.deepEqual(items.slice(0, -1), [{ role: 'system', content: items[0].content }, ...history.slice(0, -1)])
-        assert.doesNotMatch(JSON.stringify(items[0]), /作品|原稿|revision/)
+        assert.doesNotMatch(JSON.stringify(items[0]), /上下文隔离测试作品|原稿|revision/)
       } else {
         assert.deepEqual(items.slice(1, -1), history.slice(0, -1))
-        assert.doesNotMatch(items[0].content, /作品|原稿|revision/)
+        assert.doesNotMatch(items[0].content, /上下文隔离测试作品|原稿|revision/)
       }
     }
     const before = h.captured.length
@@ -253,6 +339,40 @@ test('creatorChanges reaches only the dynamic current user tail for all provider
       assert.equal(response.status, 400)
     }
     assert.equal(h.captured.length, before)
+  } finally { await close(h.app); await close(h.upstream) }
+})
+
+test('long Creator context preserves the corrected current task and ordered history for every provider', async () => {
+  const h = await rig((_request, res) => res.end('data: [DONE]\n\n'))
+  const history = [
+    { role: 'user', content: '姓氏改为塞维尔，乐器改为 Aulos。' },
+    { role: 'assistant', content: '已经修改。' },
+    { role: 'user', content: '构思查尔斯的童年；他和艾达应属同一阶层。' },
+    { role: 'assistant', content: '可以考虑严苛的贵族规训。' },
+    { role: 'user', content: '不行。我的意思是部分参考《雾都孤儿》《大卫科波菲尔》。' },
+  ]
+  const doc = { title: '小说', chapters: [{ id: 'one', title: '第一章', text: '旧文稿与环境描写。'.repeat(2000) }], activeChapterId: 'one', revision: 12 }
+  const before = structuredClone({ history, doc })
+  try {
+    for (const provider of ['openai-compatible', 'responses', 'anthropic']) {
+      await (await send(h.api, provider, history, doc, {}, '姓氏、乐器和信件已修改。')).text()
+      const body = h.captured.at(-1).body
+      const items = provider === 'responses' ? body.input : body.messages
+      const transcript = provider === 'anthropic' ? items : items.slice(1)
+      const textOf = (item: any): string => typeof item.content === 'string' ? item.content : item.content.map((block: any) => block.text || '').join('')
+      assert.deepEqual(transcript.slice(0, -1).map((item: any) => ({ role: item.role, content: textOf(item) })), history.slice(0, -1))
+      assert.equal(transcript.at(-1).role, 'user')
+      const tail = textOf(transcript.at(-1))
+      assert.ok(tail.indexOf('姓氏、乐器和信件已修改。') < tail.indexOf(history.at(-1)!.content))
+      assert.match(tail, /本轮用户请求/)
+      assert.match(tail, /已经发生的修改，不是待办/)
+      assert.equal(tail.split(history.at(-1)!.content).length, 2)
+      const system = provider === 'anthropic' ? JSON.stringify(body.system) : items[0].content
+      assert.match(system, /以用户最新一条消息为本轮任务/)
+      assert.match(system, /只有用户要求修改文稿时才调用 update_creator/)
+      assert.doesNotMatch(system, /旧文稿与环境描写|塞维尔/)
+    }
+    assert.deepEqual({ history, doc }, before)
   } finally { await close(h.app); await close(h.upstream) }
 })
 

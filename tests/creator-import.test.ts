@@ -56,3 +56,25 @@ test('DOCX archive expansion limits are checked before decompressing document co
   const bomb = zipSync({ 'word/document.xml': new Uint8Array(81 * 1024 * 1024) })
   assert.throws(() => parseCreatorDocx('large.docx', bomb), /80 MB/)
 })
+
+test('DOCX preserves spaces across styled runs and reads the current revision view', () => {
+  const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:r><w:t xml:space="preserve">hello </w:t></w:r><w:r><w:t>world</w:t></w:r><w:del><w:r><w:delText>deleted</w:delText></w:r></w:del><w:moveFrom><w:r><w:t>moved away</w:t></w:r></w:moveFrom><w:ins><w:r><w:t xml:space="preserve"> current</w:t></w:r></w:ins></w:p>
+    <w:del><w:p><w:r><w:t>deleted paragraph</w:t></w:r></w:p></w:del>
+  </w:body></w:document>`
+  assert.equal(parseCreatorDocx('runs.docx', docxFromXml(xml)).chapters[0].text, 'hello world current')
+})
+
+test('empty chapters survive text and DOCX round trips and an empty DOCX remains editable', () => {
+  const chapters = [{ id: 'one', title: '第一章', text: '' }, { id: 'two', title: '第二章', text: '' }]
+  const document = { title: '空章节', chapters, activeChapterId: 'one', revision: 0 }
+  assert.deepEqual(parseCreatorDocx('empty.docx', creatorDocx(document)).chapters, chapters.map(({ title, text }) => ({ title, text })))
+  assert.deepEqual(parseCreatorText('empty.md', '# 作品\n## 第一章\n## 第二章').chapters, chapters.map(({ title, text }) => ({ title, text })))
+  assert.deepEqual(parseCreatorText('empty.txt', '第一章\n第二章').chapters, chapters.map(({ title, text }) => ({ title, text })))
+  assert.equal(parseCreatorDocx('blank.docx', docxFromXml('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>')).chapters.length, 1)
+})
+
+test('DOCX omits a deleted table row marked in trPr while retaining current rows', () => {
+  const xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr><w:trPr><w:del w:id="1"/></w:trPr><w:tc><w:p><w:r><w:t>已删除行</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>当前行</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>'
+  assert.equal(parseCreatorDocx('table.docx', docxFromXml(xml)).chapters[0].text, '当前行')
+})

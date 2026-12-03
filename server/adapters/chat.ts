@@ -110,12 +110,17 @@ export const chatAdapter: Adapter = {
     let text = ''
     let reasoning = ''
     let reasoningKey = 'reasoning_content'
+    let terminal = false
     const calls = new Map<number, ToolCall>()
     for await (const block of readSse(response)) {
       if (block.data === '[DONE]') break
       const chunk = parseJson(block.data)
+      if (terminal) continue
       if (chunk?.error) throw new UpstreamError(502, String(chunk.error.message ?? '上游返回错误'))
-      const delta = chunk?.choices?.[0]?.delta
+      const choice = chunk?.choices?.[0]
+      if (!choice) continue
+      const delta = choice.delta
+      if (choice.finish_reason !== null && choice.finish_reason !== undefined) terminal = true
       if (!delta) continue
       const thinkingKey = typeof delta.reasoning_content === 'string' ? 'reasoning_content' : 'reasoning'
       if (typeof delta[thinkingKey] === 'string' && delta[thinkingKey]) {

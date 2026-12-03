@@ -31,6 +31,7 @@ interface Input {
   messages: Array<{ role: 'user' | 'assistant'; content: string }>
   creator?: CreatorDocument
   creatorChanges?: string
+  preparedContext?: boolean
 }
 
 export async function readConversationBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -86,6 +87,7 @@ function validateInput(body: Record<string, unknown>): Input {
   if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > MAX_MESSAGES) throw new HttpError(400, 'messages 数量无效。')
   if (body.creatorChanges !== undefined && (typeof body.creatorChanges !== 'string' || body.creatorChanges.length > 20_000)) throw new HttpError(400, 'creatorChanges 必须是最多 20000 字符的字符串。')
   if (body.creatorChanges !== undefined && body.creator === undefined) throw new HttpError(400, 'creatorChanges 必须与 creator 文档一起提供。')
+  if (body.preparedContext !== undefined && typeof body.preparedContext !== 'boolean') throw new HttpError(400, 'preparedContext 必须为布尔值。')
   let total = 0
   const messages = body.messages.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new HttpError(400, 'message 格式无效。')
@@ -98,7 +100,7 @@ function validateInput(body: Record<string, unknown>): Input {
   const search = config.search && typeof config.search === 'object' && !Array.isArray(config.search) ? config.search as Record<string, unknown> : undefined
   const searchModel = search?.model
   if (search && searchModel !== undefined && (typeof searchModel !== 'string' || searchModel.length > 300)) throw new HttpError(400, 'search.model 配置无效。')
-  return { service: { provider: config.provider, baseUrl: config.baseUrl, model: config.model, apiKey: config.apiKey, ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort as ReasoningEffort }), ...(search ? { search: { enabled: search.enabled !== false, ...(typeof searchModel === 'string' && searchModel.trim() ? { model: searchModel.trim() } : {}) } } : {}) }, messages, ...(body.creator === undefined ? {} : { creator: validateDocument(body.creator) }), ...(body.creatorChanges === undefined ? {} : { creatorChanges: body.creatorChanges as string }) }
+  return { service: { provider: config.provider, baseUrl: config.baseUrl, model: config.model, apiKey: config.apiKey, ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: config.reasoningEffort as ReasoningEffort }), ...(search ? { search: { enabled: search.enabled !== false, ...(typeof searchModel === 'string' && searchModel.trim() ? { model: searchModel.trim() } : {}) } } : {}) }, messages, ...(body.preparedContext === true ? { preparedContext: true } : {}), ...(body.creator === undefined ? {} : { creator: validateDocument(body.creator) }), ...(body.creatorChanges === undefined ? {} : { creatorChanges: body.creatorChanges as string }) }
 }
 
 function endpoint(baseValue: string, provider: string, cfg: Config): string {
@@ -124,7 +126,7 @@ const creatorTool = {
   },
 }
 
-const STABLE_SYSTEM_PROMPT = '你是 Soma。自然、认真地和用户对话，保持当前聊天的上下文，并尽力直接帮助对方。'
+const STABLE_SYSTEM_PROMPT = '你是 Soma。自然、认真地和用户对话，保持当前聊天的上下文，并尽力直接帮助对方。以用户最新一条消息为本轮任务，结合紧邻的对话理解追问、否定和纠正；已被用户否定或替换的建议不再作为既定设定。作品快照和近期修改记录只是参考数据，历史修改不是待办。讨论、构思或澄清请求应直接在对话中回应；只有用户要求修改文稿时才调用 update_creator，且仅在本轮工具执行成功后声称本轮已更新作品。'
 
 function promptFor(): string { return STABLE_SYSTEM_PROMPT }
 
@@ -292,7 +294,7 @@ export async function handleConversation(cfg: Config, rawBody: Record<string, un
     status('initial', '正在准备对话')
     const system = promptFor()
     const requestDate = requestDateContext()
-    const contextMessages = withCreatorTail(input.messages, input.creator, input.creatorChanges).map((message, index, all) => index === all.length - 1 && (message as any).role === 'user'
+    const contextMessages = input.preparedContext ? input.messages : withCreatorTail(input.messages, input.creator, input.creatorChanges).map((message, index, all) => index === all.length - 1 && (message as any).role === 'user'
       ? { ...(message as object), content: `${(message as any).content}\n\n[请求日期与时区：${requestDate}；相对日期以此为参考，需要当地时区时请确认。]` }
       : message)
     const messages = adapter === messagesAdapter ? contextMessages : [{ role: 'system', content: system }, ...contextMessages]

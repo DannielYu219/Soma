@@ -1,5 +1,6 @@
 import { Select } from '@base-ui/react/select'
 import { Check, CaretUpDown } from '@phosphor-icons/react'
+import { Surface } from './Surface'
 import './model-select.css'
 
 export interface ModelOptionItem { value: string; label: string }
@@ -23,12 +24,14 @@ export function ModelSelect({ value, options, onChange, placeholder = '请选择
     <Select.Portal>
       <Select.Positioner sideOffset={8} align="start" alignItemWithTrigger={false} className="model-select-positioner">
         <Select.Popup className="model-select-popup">
+          <Surface className="model-select-surface">
           <Select.List className="model-select-list">
             {items.map(item => <Select.Item key={item.value} value={item.value} className="model-select-item">
               <Select.ItemIndicator className="model-select-check"><Check size={14} /></Select.ItemIndicator>
               <Select.ItemText>{item.label}</Select.ItemText>
             </Select.Item>)}
           </Select.List>
+          </Surface>
         </Select.Popup>
       </Select.Positioner>
     </Select.Portal>

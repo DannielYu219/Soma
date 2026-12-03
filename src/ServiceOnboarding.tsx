@@ -15,9 +15,9 @@ const PROVIDERS: { id: ServiceSettings['provider']; label: string; description: 
   { id: 'responses', label: 'OpenAI Responses', description: '使用 Responses API 的服务' },
 ]
 
-interface Props { initial: ServiceSettings; setup: boolean; onBack(): void; onSave(settings: ServiceSettings, name?: string): boolean; reduced: boolean; initialName?: string }
+interface Props { initial: ServiceSettings; setup: boolean; onBack(): void; onSync?(): void; onSave(settings: ServiceSettings, name?: string): boolean; reduced: boolean; initialName?: string }
 
-export function ServiceOnboarding({ initial, setup, onBack, onSave, reduced, initialName = '' }: Props) {
+export function ServiceOnboarding({ initial, setup, onBack, onSync, onSave, reduced, initialName = '' }: Props) {
   const [name, setName] = useState(initialName)
   const [draft, setDraft] = useState(initial)
   const [status, setStatus] = useState<Status>('idle')
@@ -99,6 +99,7 @@ export function ServiceOnboarding({ initial, setup, onBack, onSave, reduced, ini
         {setup && <span className="onboarding-wordmark">Soma</span>}
         <h1>{setup ? '欢迎来到 Soma' : '模型服务'}</h1>
         <p className="onboarding-intro">{setup ? '连接你使用的模型，然后就可以开始对话与创作。' : '更换模型服务，或重新获取可用模型。'}</p>
+        {setup && onSync && <button type="button" className="onboarding-fetch oobe-sync" onClick={onSync}>从其他设备同步<ArrowRight size={15} /></button>}
         <form onSubmit={event => { event.preventDefault(); if (canSave && !onSave({ ...draft, apiKey: draft.apiKey.trim(), baseUrl: draft.baseUrl.trim(), model: draft.model.trim() }, name.trim())) setError('无法保存服务设置，请检查本机可用存储空间。') }}>
           <label className="onboarding-field"><span>服务名称 <small>用于区分不同服务商</small></span><input value={name} onChange={event => setName(event.target.value)} placeholder="例如：日常对话、写作模型" maxLength={80} /></label>
           <fieldset className="onboarding-providers"><legend>选择服务类型</legend>

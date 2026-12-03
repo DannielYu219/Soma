@@ -90,11 +90,11 @@ try {
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`localStorage.setItem('soma-service-settings',JSON.stringify({provider:'openai-compatible',baseUrl:'/v1',backendUrl:'',model:'test',apiKey:'test'}));`});
   await cdp('Page.reload');
   await wait("document.querySelector('#message-input')");
-  await click('.composer-menu');
+  await click('[aria-label="工具与设置"]');
   await wait('document.querySelector(".menu-surface")');
-  const menuEdges = await evaluate('(()=>{const a=document.querySelector(".composer").getBoundingClientRect();const b=document.querySelector(".menu-surface").getBoundingClientRect();return {composer:a.left,menu:b.left}})()');
-  assert.ok(Math.abs(menuEdges.composer-menuEdges.menu)<1, 'popup must align to composer outer edge: '+JSON.stringify(menuEdges));
-  await evaluate('Array.from(document.querySelectorAll(".menu-row")).find(e=>e.innerText.includes("Creator Mode")).click()');
+  const menuEdges = await evaluate('(()=>{const a=document.querySelector(".composer-tool").getBoundingClientRect();const b=document.querySelector(".menu-surface").getBoundingClientRect();return {composer:a.left,menu:b.left}})()');
+  assert.ok(Math.abs(menuEdges.composer-menuEdges.menu)<1, 'popup must align to tools button: '+JSON.stringify(menuEdges));
+  await evaluate('Array.from(document.querySelectorAll(".composer-option")).find(e=>e.innerText.includes("Creator Mode")).click()');
   await wait('document.querySelector(".creator-view")');
   assert.equal(await evaluate('document.querySelectorAll(".creator-page").length'),1);
   await fill('.creator-page-text','保留这一段手写文字。');
@@ -128,10 +128,6 @@ try {
   assert.equal(await evaluate('document.querySelector(".creator-page-text").value'),'雨落在窗沿上。');
   await evaluate('new Promise(r=>setTimeout(r,500))');
   await cdp('Page.reload');
-  await wait('document.querySelector(".history-trigger")');
-  await click('.history-trigger');
-  await wait('document.querySelector(".history-entry")');
-  await click('.history-entry');
   await wait('document.querySelector(".creator-view")');
   assert.equal(await evaluate('document.querySelector(".creator-page-text").value'),'雨落在窗沿上。');
   console.log('PASS: headless Creator entry, chapters, streamed Agent update, isolated sessions, local restore, light/dark');

@@ -137,10 +137,13 @@ export const messagesAdapter: Adapter = {
     let text = ''
     const blocks: Array<Block | undefined> = []
     const partial: string[] = []
+    let terminal = false
     for await (const block of readSse(response)) {
       const payload = parseJson(block.data)
       if (!payload) continue
       const type = payload.type ?? block.event
+      if (terminal) continue
+      if (type === 'message_stop') { terminal = true; continue }
       if (type === 'content_block_start') {
         const started: Block = { ...payload.content_block }
         blocks[payload.index] = started

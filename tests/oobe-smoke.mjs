@@ -1,5 +1,6 @@
 import { createApp } from '../server/app.ts'
 import { loadConfig } from '../server/config.ts'
+import { createSyncService } from '../sync/service.ts'
 import http from 'node:http'
 const requests=[]
 const upstream=http.createServer((req,res)=>{
@@ -15,6 +16,18 @@ const stateDirectory=await mkdtemp(`${tmpdir()}/soma-state-test-`);
 const app=createApp({...loadConfig({}),openaiBaseUrl:base+'/v1',anthropicBaseUrl:base},stateDirectory);
 await new Promise(r=>app.listen(0,'127.0.0.1',r));
 const targetUrl=`http://127.0.0.1:${app.address().port}/`;
+const secondApp = createApp(loadConfig({}), await mkdtemp(`${tmpdir()}/soma-second-device-`))
+await new Promise(resolve => secondApp.listen(0, '127.0.0.1', resolve))
+const secondUrl = `http://127.0.0.1:${secondApp.address().port}/`
+const syncDirectory = await mkdtemp(`${tmpdir()}/soma-oobe-sync-`)
+const tokens = ['a'.repeat(64), 'b'.repeat(64)]
+let service = createSyncService(syncDirectory, tokens)
+await new Promise(resolve => service.listen(0, '127.0.0.1', resolve))
+const syncPort = service.address().port
+const close = server => new Promise(resolve => {
+  server.close(resolve)
+  server.closeAllConnections()
+})
 // Isolated, headless browser: never connects to or activates a user's window.
 import { spawn } from 'node:child_process'
 import { mkdtemp, writeFile } from 'node:fs/promises'
@@ -94,11 +107,11 @@ try {
   await shot('soma-oobe-welcome')
   await fill('.onboarding-field input[type=url]',base+'/v1')
   await fill('.onboarding-secret input','bad-key')
-  await click('.onboarding-fetch')
+  await click('.onboarding-discovery .onboarding-fetch')
   await wait('document.querySelector("[role=alert]")')
   assert.match(await evaluate('document.querySelector("[role=alert]").textContent'),/拒绝/)
   await fill('.onboarding-secret input','test-key')
-  await click('.onboarding-fetch')
+  await click('.onboarding-discovery .onboarding-fetch')
   await wait('document.querySelector(".model-select-trigger")')
   await click('.model-select-trigger')
   await wait('document.querySelectorAll(".model-select-item").length >= 2')
@@ -113,9 +126,9 @@ try {
   assert.equal(saved.model,'model-two'); assert.equal(saved.apiKey,'test-key'); assert.equal('backendUrl' in saved,false)
   await cdp('Page.reload')
   await wait('document.querySelector("#message-input")')
-  await click('.composer-menu')
+  await click('.composer-model')
   await wait('document.querySelector(".menu-surface")')
-  await evaluate('Array.from(document.querySelectorAll(".menu-row")).find(e=>e.innerText.includes("模型服务")).click()')
+  await evaluate('Array.from(document.querySelectorAll(".composer-option")).find(e=>e.innerText.includes("模型服务")).click()')
   await wait('document.querySelector(".onboarding-view")')
   assert.equal(await evaluate('document.querySelector("h1").textContent'),'模型服务')
   await click('[aria-label^="编辑服务："]')
@@ -141,4 +154,67 @@ try {
   await wait('document.documentElement.dataset.theme === "dark"')
   await shot('soma-oobe-dark')
   console.log('PASS: isolated headless OOBE initial welcome, errors, model enumeration, explicit model selection, save/reload, provider switch, no backend settings, dark mode')
-} finally { socket?.close(); chrome.kill('SIGTERM'); app.closeAllConnections(); upstream.closeAllConnections(); await new Promise(r=>app.close(r)); await new Promise(r=>upstream.close(r)); }
+
+  async function pair(token) {
+    const pairing = JSON.stringify({ url: 'http://127.0.0.1:' + syncPort, token, certificate: '' })
+    await evaluate(`(() => {
+      const input = document.querySelector('.sync-import input');
+      const data = new DataTransfer();
+      data.items.add(new File([${JSON.stringify(pairing)}], 'pairing.json', { type: 'application/json' }));
+      input.files = data.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`)
+    await wait('!document.querySelector(".sync-view button[type=submit]").disabled')
+    await click('.sync-view button[type=submit]')
+    await wait('document.querySelector(".sync-feedback").textContent.includes("已同步")')
+  }
+  await click('.oobe-sync')
+  await wait('document.querySelector(".sync-view")')
+  await pair(tokens[0])
+  await evaluate(`fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({
+    key:'soma-service-profiles',value:{version:1,activeId:'shared',profiles:[{id:'shared',name:'Shared',settings:{
+      provider:'openai-compatible',baseUrl:'https://example.test/v1',apiKey:'only-on-a',model:'shared-model',reasoningEffort:'high'
+    }}]}
+  })})`)
+  await cdp('Page.reload')
+  await wait('document.querySelector(".composer-model")?.textContent.includes("shared-model")')
+  await click('.composer-model')
+  await wait('document.querySelector(".model-panel")')
+  await shot('soma-composer-models')
+  await click('.composer-model')
+
+  await close(service)
+  await fill('#message-input', '离线草稿同步验收')
+  await wait('JSON.parse(localStorage.getItem("soma-conversations") ?? "[]").some(chat=>chat.input==="离线草稿同步验收")')
+  service = createSyncService(syncDirectory, tokens)
+  await new Promise(resolve => service.listen(syncPort, '127.0.0.1', resolve))
+  await evaluate('window.dispatchEvent(new Event("online"))')
+  const deadline = Date.now() + 12000
+  let uploaded = false
+  while (!uploaded && Date.now() < deadline) {
+    const response = await fetch('http://127.0.0.1:' + syncPort + '/v1/sync/pull', {
+      headers: { authorization: 'Bearer ' + tokens[0] },
+    })
+    const page = await response.json()
+    uploaded = page.changes.some(record => record.value?.input === '离线草稿同步验收')
+    if (!uploaded) await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.ok(uploaded, 'the first device should automatically upload the offline draft')
+  await cdp('Page.navigate', { url: secondUrl })
+  await wait('document.querySelector(".oobe-sync")')
+  await click('.oobe-sync')
+  await wait('document.querySelector(".sync-view")')
+  await pair(tokens[1])
+  await wait('JSON.parse(localStorage.getItem("soma-conversations") ?? "[]").some(chat=>chat.input==="离线草稿同步验收")')
+  const synced = await evaluate('JSON.parse(localStorage.getItem("soma-service-profiles")).profiles[0].settings')
+  assert.equal(synced.model, 'shared-model')
+  assert.equal(synced.reasoningEffort, 'high')
+  assert.equal(synced.apiKey, '')
+  await cdp('Page.reload')
+  await wait('document.querySelector(".composer-model")?.textContent.includes("shared-model")')
+  console.log('PASS: two isolated clients import pairing files, share offline drafts and model configuration, and cache settings across relaunch')
+} finally {
+  socket?.close()
+  chrome.kill('SIGTERM')
+  await Promise.all([close(app), close(secondApp), close(upstream), close(service)])
+}

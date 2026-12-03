@@ -276,3 +276,23 @@ test('run creation sends lyric mode and line constraints without local history',
   assert.deepEqual(payload.creator.chapters[0].lineTargets, creator.chapters[0].lineTargets)
   assert.equal(payload.creator.changes, undefined)
 })
+
+test('pageshow aborts a stalled JSON body after response headers and resumes observation', { timeout: 2000 }, async t => {
+  let reading = false
+  const h = rig(t, (_url, init, index) => index ? json(snapshot({ state: 'completed' })) : new Response(new ReadableStream({
+    start(controller) {
+      reading = true
+      controller.enqueue(new TextEncoder().encode('{"id":'))
+      init.signal!.addEventListener('abort', () => controller.error(new DOMException('aborted body', 'AbortError')), { once: true })
+    },
+  }), { headers: { 'content-type': 'application/json' } }))
+  const observing = h.observe()
+  await until(() => reading, 'response body read')
+  h.window.fire('pageshow')
+  await h.polling()
+  assert.equal(h.reconnects, 1)
+  h.window.fire('online')
+  await observing
+  assert.equal(h.calls.length, 2)
+  assert.equal(h.updates.at(-1)?.state, 'completed')
+})

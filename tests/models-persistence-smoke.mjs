@@ -46,7 +46,7 @@ try {
   const main='[aria-label="选择模型"]'
   const search='[aria-label="搜索时使用的快速模型"]'
   const pick=async(selector,text)=>{await click(selector);await wait('document.querySelector(".model-select-item")');await evaluate(`Array.from(document.querySelectorAll('.model-select-item')).find(item=>item.innerText.trim()===${JSON.stringify(text)} && item.closest('.model-select-popup')?.getAttribute('data-open')!==null && getComputedStyle(item.closest('.model-select-positioner')).visibility!=='hidden').click()`);await wait('!Array.from(document.querySelectorAll(".model-select-item")).some(item => item.getBoundingClientRect().height > 0)')}
-  const openSettings=async()=>{await click('.composer-menu');await wait('document.querySelector(".menu-surface")');await evaluate(`Array.from(document.querySelectorAll('.menu-row')).find(item=>item.innerText.includes('模型服务')).click()`);await wait('document.querySelector(".provider-list")');await click('[aria-label^="编辑服务："]');await wait('document.querySelector(".onboarding-fetch")')}
+  const openSettings=async()=>{await click('.composer-model');await wait('document.querySelector(".menu-surface")');await evaluate(`Array.from(document.querySelectorAll('.composer-option')).find(item=>item.innerText.includes('模型服务')).click()`);await wait('document.querySelector(".provider-list")');await click('[aria-label^="编辑服务："]');await wait('document.querySelector(".onboarding-fetch")')}
   await cdp('Page.enable')
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`if(!localStorage.getItem('soma-service-settings'))localStorage.setItem('soma-service-settings',${JSON.stringify(JSON.stringify(service))})`})
   await cdp('Page.reload');await wait('document.querySelector("#message-input")')

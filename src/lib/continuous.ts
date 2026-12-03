@@ -1,5 +1,22 @@
 type Point = readonly [number, number]
 
+/** Menus and multiline controls keep the single-line composer's end radius. */
+export function getSurfaceRadius(composerHeight: number): number {
+  return Number.isFinite(composerHeight) && composerHeight > 0 ? composerHeight / 2 : 0
+}
+
+/** The one circular-arc geometry used by capsules, menus and multiline controls. */
+export function getRoundedRectPath(width: number, height: number, radius: number): string {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return ''
+  const r = Number.isNaN(radius) ? 0 : Math.max(0, Math.min(radius, width / 2, height / 2))
+  if (r === 0) return `M 0 0 L ${width} 0 L ${width} ${height} L 0 ${height} Z`
+  return `M ${r} 0 H ${width - r} A ${r} ${r} 0 0 1 ${width} ${r} V ${height - r} A ${r} ${r} 0 0 1 ${width - r} ${height} H ${r} A ${r} ${r} 0 0 1 0 ${height - r} V ${r} A ${r} ${r} 0 0 1 ${r} 0 Z`
+}
+
+export function getCapsulePath(width: number, height: number): string {
+  return getRoundedRectPath(width, height, Math.min(width, height) / 2)
+}
+
 // A unit corner travels right, then down. Its two shoulders meet with
 // B'(1) = B'(0) = (0.6, 0.6) and B''(1) = B''(0) = (-1.2, 1.2).
 // At the outer ends, three collinear controls give zero curvature, matching
